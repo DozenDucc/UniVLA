@@ -301,6 +301,8 @@ def parser_args():
     parser.add_argument("--no_action_ensemble", action="store_true")
     parser.add_argument('--cache_root', type=str, default="/share/project/yuqi.wang/UniVLA/logs/libero",
                         help="Root directory to store cache/logs.")
+    parser.add_argument('--num_trials_per_task', type=int, default=50,
+                        help="Rollouts per task; upstream default 50.")
 
     args = parser.parse_args()
     return args
@@ -348,6 +350,7 @@ def main():
         task_suite_name=args.task_suite_name,
         local_log_dir=eval_log_dir,
         debug=args.debug,
+        num_trials_per_task=args.num_trials_per_task,
     )
 
     if not args.no_nccl:

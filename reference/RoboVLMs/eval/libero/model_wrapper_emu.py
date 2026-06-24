@@ -1,4 +1,5 @@
 import json
+import os
 import torch
 import numpy as np
 from queue import Queue
@@ -8,7 +9,7 @@ from transformers import AutoModel, AutoImageProcessor, GenerationConfig, AutoPr
 from transformers.feature_extraction_utils import BatchFeature
 from transformers.generation import LogitsProcessorList, PrefixConstrainedLogitsProcessor, UnbatchedClassifierFreeGuidanceLogitsProcessor
 import sys
-sys.path.append("/share/project/yuqi.wang/UniVLA/reference/Emu3")
+sys.path.append("/home/ubuntu/UniVLA/reference/Emu3")
 from emu3.mllm import Emu3Tokenizer, Emu3ForCausalLM, Emu3Processor
 from emu3.mllm import Emu3MoE
 from transformers import LogitsProcessor
@@ -108,7 +109,7 @@ class EmuVLAModel:
         self.processor = Emu3Processor(self.image_processor, self.image_tokenizer, self.tokenizer)
 
         # fast tokenization
-        fast_path = "/share/project/yuqi.wang/UniVLA/pretrain/fast"
+        fast_path = os.environ.get("FAST_ACTION_TOKENIZER_PATH", "/home/ubuntu/UniVLA_assets/checkpoints/fast")
         self.action_tokenizer = AutoProcessor.from_pretrained(fast_path, trust_remote_code=True)
 
         self.rgb_list = []
@@ -299,23 +300,32 @@ class EmuVLAModel:
             return action_pred
     
     def unormalize_action(self, action):
-        action_high = np.array([
-            0.93712500009996,
-            0.86775000009256,
-            0.93712500009996,
-            0.13175314309916836,
-            0.19275000005139997,
-            0.3353504997073735,
-            0.9996000000999599
-        ])
-        action_low = np.array([
-            -0.7046250000751599,
-            -0.80100000008544,
-            -0.9375000001,
-            -0.11467779149968735,
-            -0.16395000004372,
-            -0.2240490058320433,
-            -1.0000000001
-        ])
-        action = 0.5 * (action + 1) * (action_high - action_low) + action_low
+        # Load q01/q99 from the dataset-specific norm_stats.json that was
+        # written by tools/pickle_gen/pickle_generation_libero90.py.
+        # Falls back to the paper's hardcoded libero-suite stats if the
+        # env var isn't set, preserving original behavior for other suites.
+        if not hasattr(self, "_action_low"):
+            stats_path = os.environ.get("LIBERO_NORM_STATS_JSON")
+            if stats_path and os.path.exists(stats_path):
+                with open(stats_path, "r") as f:
+                    stats = json.load(f)["norm_stats"]["libero"]
+                self._action_low = np.array(stats["q01"])
+                self._action_high = np.array(stats["q99"])
+                print(f"[EmuVLAModel] loaded action q01/q99 from {stats_path}", flush=True)
+            else:
+                # Original UniVLA libero-suite stats (from modified_libero_rlds).
+                self._action_high = np.array([
+                    0.93712500009996, 0.86775000009256, 0.93712500009996,
+                    0.13175314309916836, 0.19275000005139997, 0.3353504997073735,
+                    0.9996000000999599,
+                ])
+                self._action_low = np.array([
+                    -0.7046250000751599, -0.80100000008544, -0.9375000001,
+                    -0.11467779149968735, -0.16395000004372, -0.2240490058320433,
+                    -1.0000000001,
+                ])
+                print("[EmuVLAModel] using hardcoded libero-suite action q01/q99 "
+                      "(set LIBERO_NORM_STATS_JSON for dataset-specific stats)",
+                      flush=True)
+        action = 0.5 * (action + 1) * (self._action_high - self._action_low) + self._action_low
         return action
